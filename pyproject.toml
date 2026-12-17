@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leakguard"
+version = "0.1.0"
+description = "Local staged git diff scanner for secrets, PII, and prompt leaks (Stage 1: staged diff parser)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+leakguard = "leakguard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["leakguard*"]
