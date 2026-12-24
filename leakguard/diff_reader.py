@@ -94,16 +94,34 @@ def get_repo_root(repo_path: str | Path | None = None) -> Path:
     return Path(result.stdout.strip())
 
 
-def get_staged_diff(repo_path: str | Path | None = None) -> str:
-    """Run `git diff --staged` and return the raw unified diff text."""
+def get_diff(
+    mode: str = "staged",
+    rev_range: str | None = None,
+    repo_path: str | Path | None = None,
+) -> str:
+    """Run `git diff` in `staged`, `unstaged`, or `range` mode and return unified diff text."""
     command = [
         "git",
         "diff",
-        "--staged",
         "--no-color",
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ]
+
+    if mode == "staged":
+        command.append("--staged")
+    elif mode == "unstaged":
+        pass
+    elif mode == "range":
+        if not rev_range or not rev_range.strip():
+            raise DiffReaderError("A non-empty revision range is required for `--range`.")
+        cleaned_range = rev_range.strip()
+        if cleaned_range.startswith("-"):
+            raise DiffReaderError(f"Invalid revision range: {cleaned_range}")
+        command.append(cleaned_range)
+    else:
+        raise ValueError(f"Unsupported diff mode: {mode}")
+
     cwd = _validate_repo_cwd(repo_path)
 
     try:
@@ -121,9 +139,14 @@ def get_staged_diff(repo_path: str | Path | None = None) -> str:
 
     if result.returncode != 0:
         error_detail = result.stderr.strip() or f"exit code {result.returncode}"
-        raise DiffReaderError(f"Failed to read staged diff: {error_detail}")
+        raise DiffReaderError(f"Failed to read {mode} diff: {error_detail}")
 
     return result.stdout
+
+
+def get_staged_diff(repo_path: str | Path | None = None) -> str:
+    """Run `git diff --staged` and return the raw unified diff text."""
+    return get_diff(mode="staged", repo_path=repo_path)
 
 
 def parse_unified_diff(diff_text: str) -> list[AddedLine]:
@@ -195,3 +218,88 @@ def read_staged_added_lines(repo_path: str | Path | None = None) -> list[AddedLi
     """Run `git diff --staged` and return parsed newly added lines."""
     diff_text = get_staged_diff(repo_path=repo_path)
     return parse_unified_diff(diff_text)
+
+
+def read_unstaged_added_lines(repo_path: str | Path | None = None) -> list[AddedLine]:
+    """Run `git diff` (unstaged working-tree changes) and return parsed added lines."""
+    diff_text = get_diff(mode="unstaged", repo_path=repo_path)
+    return parse_unified_diff(diff_text)
+
+
+def read_range_added_lines(
+    rev_range: str,
+    repo_path: str | Path | None = None,
+) -> list[AddedLine]:
+    """Run `git diff <rev_range>` and return parsed newly added lines."""
+    diff_text = get_diff(mode="range", rev_range=rev_range, repo_path=repo_path)
+    return parse_unified_diff(diff_text)
+
+
+def _is_binary_bytes(raw: bytes) -> bool:
+    """Return True if raw file bytes look binary (contain null bytes)."""
+    return b"\x00" in raw[:8192]
+
+
+def _display_path(file_path: Path, base_dir: Path | None, target_is_dir: bool, target: Path) -> str:
+    resolved_file = file_path.resolve()
+    if base_dir is not None:
+        try:
+            return resolved_file.relative_to(base_dir.resolve()).as_posix()
+        except ValueError:
+            pass
+    if target_is_dir:
+        return resolved_file.relative_to(target.resolve()).as_posix()
+    return file_path.name
+
+
+def read_path_lines(
+    target_path: str | Path,
+    base_path: str | Path | None = None,
+) -> list[AddedLine]:
+    """Read text lines from a single file or recursively from a directory.
+
+    Skips `.git` internals, binary files, and common lockfiles.
+    """
+    target = Path(target_path)
+    if not target.exists():
+        raise DiffReaderError(f"Target path does not exist: {target}")
+
+    base_dir = Path(base_path) if base_path is not None else None
+    target_is_dir = target.is_dir()
+
+    if target_is_dir:
+        files = sorted(
+            path
+            for path in target.rglob("*")
+            if path.is_file() and ".git" not in path.relative_to(target).parts
+        )
+    elif target.is_file():
+        files = [target]
+    else:
+        raise DiffReaderError(f"Target path is neither a file nor a directory: {target}")
+
+    lines: list[AddedLine] = []
+    for file_item in files:
+        rel_path = _display_path(file_item, base_dir, target_is_dir, target)
+        if is_lockfile(rel_path):
+            continue
+
+        try:
+            raw = file_item.read_bytes()
+        except OSError as exc:
+            raise DiffReaderError(f"Failed to read file {file_item}: {exc}") from exc
+
+        if _is_binary_bytes(raw):
+            continue
+
+        text = raw.decode("utf-8", errors="replace")
+        for line_number, content in enumerate(text.splitlines(), start=1):
+            lines.append(
+                AddedLine(
+                    file_path=rel_path,
+                    line_number=line_number,
+                    content=content,
+                )
+            )
+
+    return lines
