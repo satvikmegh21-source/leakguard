@@ -197,16 +197,18 @@ class GitIntegrationTests(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             self.assertEqual(
                 stdout.getvalue().splitlines(),
-                [
-                    "main.py:2: changed",
-                    "main.py:3: added",
-                ],
+                ["No secrets, PII, or prompt leaks found across 2 added line(s)."],
             )
 
     def test_non_git_directory_raises_diff_reader_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             with self.assertRaises(DiffReaderError):
                 read_staged_added_lines(Path(tmpdir))
+
+    def test_nonexistent_repo_path_raises_clear_error(self) -> None:
+        missing = Path("/tmp/leakguard_missing_repo_987654")
+        with self.assertRaisesRegex(DiffReaderError, "does not exist"):
+            read_staged_added_lines(missing)
 
 
 if __name__ == "__main__":

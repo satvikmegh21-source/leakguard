@@ -60,6 +60,40 @@ def _parse_target_path(header_line: str) -> str | None:
     return raw_path
 
 
+def _validate_repo_cwd(repo_path: str | Path | None) -> str | None:
+    if repo_path is None:
+        return None
+    path = Path(repo_path)
+    if not path.exists():
+        raise DiffReaderError(f"Repository path does not exist: {path}")
+    if not path.is_dir():
+        raise DiffReaderError(f"Repository path is not a directory: {path}")
+    return str(path)
+
+
+def get_repo_root(repo_path: str | Path | None = None) -> Path:
+    """Return the top-level directory of the git repository."""
+    cwd = _validate_repo_cwd(repo_path)
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise DiffReaderError("`git` executable was not found on PATH.") from exc
+
+    if result.returncode != 0:
+        error_detail = result.stderr.strip() or f"exit code {result.returncode}"
+        raise DiffReaderError(f"Not a valid git repository: {error_detail}")
+
+    return Path(result.stdout.strip())
+
+
 def get_staged_diff(repo_path: str | Path | None = None) -> str:
     """Run `git diff --staged` and return the raw unified diff text."""
     command = [
@@ -70,7 +104,7 @@ def get_staged_diff(repo_path: str | Path | None = None) -> str:
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ]
-    cwd = str(repo_path) if repo_path is not None else None
+    cwd = _validate_repo_cwd(repo_path)
 
     try:
         result = subprocess.run(
