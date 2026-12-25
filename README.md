@@ -12,7 +12,7 @@
 - **Built-in detectors**:
   - **Secrets**: private key headers (`RSA`/`OPENSSH`/`PGP`), AWS/GitHub/Stripe/AI/Slack/Google/Bearer tokens, database URIs with passwords, and high-entropy tokens (20+ chars with character variety or 32+ char hex keys).
   - **PII**: email addresses (ignoring `example.com`/test domains and DB URIs) and formatted phone numbers.
-  - **Prompt leaks**: system prompt headers, override directives, and confidential internal instruction markers.
+  - **Prompt leaks**: system prompt headers, override directives, and confidential internal markers.
 - **Custom project config** (`.leakguard.json` or `.leakguard.toml`): add project-specific regex rules (`name`, `pattern`, `severity`, `category`) and `allowlist` terms/patterns without editing core code.
 - **Noise controls**: `.leakguardignore` path/glob rules, inline `leakguard:ignore` line markers, and automatic skipping of binary files and common lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `Cargo.lock`, `composer.lock`).
 - **Pre-commit integration**: `install-hook` and `uninstall-hook` commands for safe, reversible local `git commit` checks.
@@ -46,6 +46,18 @@ leakguard/
 │   └── test_secrets.py
 └── pyproject.toml
 ```
+
+## Installation
+
+Clone the repository and install locally (requires Python 3.10+ and Git, zero third-party dependencies):
+
+```bash
+git clone https://github.com/satvikmegh21-source/leakguard.git
+cd leakguard
+pip install .
+```
+
+*(For development, you can also use `pip install -e .` or run directly via `python3 -m leakguard`.)*
 
 ## How to Run
 
@@ -89,7 +101,7 @@ Place an optional `.leakguard.json` (Python 3.10+) or `.leakguard.toml` (Python 
     }
   ],
   "allowlist": {
-    "terms": ["corp_DUMMY1234567890123"],
+    "terms": ["corp_example_token"],
     "patterns": ["@staging\\.internal$"]
   }
 }

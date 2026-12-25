@@ -72,6 +72,9 @@ class PreCommitHookTests(unittest.TestCase):
             hook_path = repo / ".git" / "hooks" / "pre-commit"
             self.assertTrue(hook_path.is_file())
             self.assertTrue(bool(hook_path.stat().st_mode & stat.S_IXUSR))
+            hook_content = hook_path.read_text(encoding="utf-8")
+            self.assertNotIn("command -v", hook_content)
+            self.assertIn("-m leakguard --staged", hook_content)
 
             # 1. Stage a clean file -> `git commit` succeeds.
             app_file = repo / "app.py"

@@ -1,3 +1,3 @@
-"""leakguard: Local staged git diff scanner."""
+"""leakguard: Local Git diff and file scanner for secrets, PII, and prompt leaks."""
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"

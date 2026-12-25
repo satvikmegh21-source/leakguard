@@ -1,0 +1,3 @@
+# Intentional test fixtures and benchmark/false-positive sample scripts
+tests/
+scripts/

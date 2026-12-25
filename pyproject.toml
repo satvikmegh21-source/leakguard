@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leakguard"
-version = "0.1.0"
-description = "Local staged git diff scanner for secrets, PII, and prompt leaks (Stage 1: staged diff parser)."
+version = "2.0.0"
+description = "Local Git diff and file scanner for secrets, PII, and prompt leaks."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

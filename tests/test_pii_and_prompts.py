@@ -59,9 +59,14 @@ class EmailAndPhoneDetectionTests(unittest.TestCase):
             self.assertEqual(findings, [], msg=f"Unexpected finding for {email}")
 
     def test_does_not_flag_database_uri_credentials_as_email(self) -> None:
-        line = AddedLine(".env", 2, 'DB_URL="mysql://root:Sup3rS3cret@mysql.prod.local/orders"')
-        findings = scan_line_for_pii_and_prompts(line)
-        self.assertEqual(findings, [])
+        uris = [
+            'DB_URL="mysql://root:Sup3rS3cret@mysql.prod.local/orders"',
+            'DB_URL="postgres://admin:p@ssw0rdLong@db.prod.com/x"',
+            'REDIS_URL="rediss://:my@pass@cache.prod.local:6380/0"',
+        ]
+        for text in uris:
+            findings = scan_line_for_pii_and_prompts(AddedLine(".env", 2, text))
+            self.assertEqual(findings, [], msg=f"Unexpected email finding for {text}")
 
     def test_detects_formatted_phone_numbers_and_masks_them(self) -> None:
         samples = [

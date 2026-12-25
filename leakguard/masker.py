@@ -5,16 +5,23 @@ from __future__ import annotations
 import re
 
 _DB_URI_CREDENTIALS_RE = re.compile(
-    r"^([a-zA-Z][a-zA-Z0-9+.-]*://)([^:\s/@]+):([^@\s]+)@(.+)$"
+    r"^([a-zA-Z][a-zA-Z0-9+.-]*://)([^:\s/@]*):(\S+)@([^@\s]+)$"
 )
+
+
+def mask_full_value(value: str) -> str:
+    """Mask every character of `value` so no partial characters leak."""
+    if not value:
+        return ""
+    return "*" * len(value)
 
 
 def mask_secret(value: str, prefix_len: int = 4, suffix_len: int = 4) -> str:
     """Return a masked representation of `value` hiding the sensitive middle.
 
     Example:
-        `sk_live_51H8xYzAbCdEf9x2a` -> `sk_live_...9x2a`
-        `AKIAIOSFODNN7EXAMPLE`      -> `AKIA...MPLE`
+        `sk_live_51H8xYzAbCdEf9x2a` -> `sk_live_...9x2a`  # leakguard:ignore
+        `AKIAIOSFODNN7EXAMPLE`      -> `AKIA...MPLE`      # leakguard:ignore
         `s3cr3t`                    -> `******`
     """
     if not value:
@@ -44,13 +51,13 @@ def mask_secret(value: str, prefix_len: int = 4, suffix_len: int = 4) -> str:
 
 
 def mask_connection_string(uri: str) -> str:
-    """Mask the password (and shorten username if needed) in a DB connection URI."""
+    """Mask the entire password in a DB connection URI (even if it contains `@`)."""
     match = _DB_URI_CREDENTIALS_RE.match(uri)
     if not match:
-        return mask_secret(uri)
+        return mask_full_value(uri)
 
     scheme, username, password, rest = match.groups()
-    masked_password = mask_secret(password, prefix_len=1, suffix_len=1)
+    masked_password = mask_full_value(password) if len(password) <= 8 else "****"
     return f"{scheme}{username}:{masked_password}@{rest}"
 
 
@@ -58,8 +65,8 @@ def mask_email(email: str) -> str:
     """Mask the local part of an email address while keeping the domain visible.
 
     Example:
-        `alice.smith@acme.com` -> `a***h@acme.com`
-        `jo@acme.com`          -> `**@acme.com`
+        `alice.smith@example.com` -> `a***h@example.com`
+        `jo@example.com`          -> `**@example.com`
     """
     if "@" not in email:
         return mask_secret(email)
@@ -79,8 +86,8 @@ def mask_phone(phone: str, keep_last_digits: int = 4) -> str:
     """Mask all digits in a phone number except the final few digits.
 
     Example:
-        `+1-415-555-0199` -> `+*-***-***-0199`
-        `415-555-0199`    -> `***-***-0199`
+        `+1-415-555-0199` -> `+*-***-***-0199`  # leakguard:ignore
+        `415-555-0199`    -> `***-***-0199`     # leakguard:ignore
     """
     digit_indices = [idx for idx, ch in enumerate(phone) if ch.isdigit()]
     if len(digit_indices) <= keep_last_digits:

@@ -42,12 +42,14 @@ IGNORED_PHONE_DIGITS: frozenset[str] = frozenset(
 )
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\b")
-_URI_WITH_CREDENTIALS_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/?#\"'`]+:[^\s/@\"'`]+@[^\s\"'`]+")
+_URI_WITH_CREDENTIALS_RE = re.compile(
+    r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^:\s/@\"'`]*:\S+@[^@\s\"'`]+"
+)
 
 _PHONE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # International numbers starting with `+country_code`, e.g. +1-415-555-0199 or +44 20 7946 0958
+    # International numbers starting with `+country_code`  # leakguard:ignore
     re.compile(r"(?<!\w)\+\d{1,3}(?:[\s.-]?(?:\(\d{2,4}\)|\d{2,5})){2,4}(?!\w)"),
-    # North American / 10-digit formatted numbers with separators, e.g. (415) 555-0199 or 415-555-0199
+    # North American / 10-digit formatted numbers with separators  # leakguard:ignore
     re.compile(r"(?<!\w)(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?!\w)"),
 )
 
@@ -71,18 +73,18 @@ PROMPT_LEAK_RULES: tuple[PromptLeakRule, ...] = (
             r"(?:"
             r"#{1,4}\s*system\s+(?:prompt|instructions?)"
             r"|<(?:system|system_prompt|system-prompt|instructions)>"
-            r"|<<SYS>>"
+            r"|<<SYS>>"  # leakguard:ignore
             r"|<\|im_start\|>system"
             r"|<\|system\|>"
             r"|BEGIN\s+(?:SYSTEM|HIDDEN)\s+(?:PROMPT|INSTRUCTIONS?)"
-            r"|\b(?:SYSTEM_PROMPT|system_prompt|HIDDEN_PROMPT|INTERNAL_INSTRUCTIONS)\s*[:=]\s*[\"'`].{10,}"
+            r"|\b(?:SYSTEM_PROMPT|system_prompt|HIDDEN_PROMPT|INTERNAL_INSTRUCTIONS)\s*[:=]\s*[\"'`].{10,}"  # leakguard:ignore
             r")",
             re.IGNORECASE,
         ),
     ),
     PromptLeakRule(
         name="prompt_override_directive",
-        description="Hidden instruction override or anti-disclosure directive detected",
+        description="Hidden instruction override or anti-disclosure directive detected",  # leakguard:ignore
         pattern=re.compile(
             r"(?:"
             r"\b(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions?|rules?|prompts?)\b"
@@ -95,7 +97,7 @@ PROMPT_LEAK_RULES: tuple[PromptLeakRule, ...] = (
     ),
     PromptLeakRule(
         name="internal_prompt_instruction",
-        description="Sensitive internal system instruction indicator detected",
+        description="Sensitive internal system instruction indicator detected",  # leakguard:ignore
         severity="medium",
         pattern=re.compile(
             r"\b(?:internal|confidential|hidden|secret)\s+(?:system\s+)?(?:prompt|instructions?|policy|policies)\b",
@@ -150,7 +152,7 @@ def scan_line_for_pii_and_prompts(added_line: AddedLine) -> list[PiiPromptFindin
     findings: list[PiiPromptFinding] = []
     text = added_line.content
 
-    # Skip `@` inside database/service URIs like `postgres://user:pass@host.com`.
+    # Skip `@` inside database/service URIs (scheme://user:pass@host)  # leakguard:ignore
     uri_spans = [match.span() for match in _URI_WITH_CREDENTIALS_RE.finditer(text)]
 
     # 1. Email addresses

@@ -59,10 +59,6 @@ def render_pre_commit_hook(
             "# Automatically scans staged changes before `git commit`.",
             "# Bypass temporarily with: git commit --no-verify",
             "",
-            "if command -v leakguard >/dev/null 2>&1; then",
-            "    exec leakguard --staged",
-            "fi",
-            "",
             f'PYTHONPATH={quoted_pkg_dir}"${{PYTHONPATH:+:$PYTHONPATH}}" exec {python_bin} -m leakguard --staged',
             "",
         ]

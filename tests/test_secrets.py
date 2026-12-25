@@ -43,6 +43,18 @@ class MaskerTests(unittest.TestCase):
         self.assertTrue(masked.endswith("@db.internal:5432/prod"))
         self.assertNotIn("SuperSecretPass99", masked)
 
+    def test_masks_database_password_containing_at_sign_and_empty_user(self) -> None:
+        uri = "postgres://admin:p@ssw0rdLong@db.prod.com/x"
+        masked = mask_connection_string(uri)
+        self.assertEqual(masked, "postgres://admin:****@db.prod.com/x")
+        for fragment in ("p@ssw0rdLong", "p@ss", "w0rd", "Long"):
+            self.assertNotIn(fragment, masked)
+
+        rediss_uri = "rediss://:sec@retPass9@cache.prod.local:6380/0"
+        masked_rediss = mask_connection_string(rediss_uri)
+        self.assertEqual(masked_rediss, "rediss://:****@cache.prod.local:6380/0")
+        self.assertNotIn("sec@retPass9", masked_rediss)
+
 
 class SecretDetectionTests(unittest.TestCase):
     """Tests for high-signal secret rules, entropy detection, and normal code lines."""
@@ -86,15 +98,76 @@ class SecretDetectionTests(unittest.TestCase):
 
     def test_detects_database_connection_strings_with_credentials(self) -> None:
         uris = [
-            "postgres://appuser:MyDbPass123!@localhost:5432/appdb",
-            "mysql://root:Sup3rS3cret@mysql.prod.local/orders",
-            "mongodb://admin:Mong0Pass!@cluster0.example.net/users",
+            ("postgres://appuser:MyDbPass123!@localhost:5432/appdb", "MyDbPass123!"),
+            ("mysql://root:Sup3rS3cret@mysql.prod.local/orders", "Sup3rS3cret"),
+            ("mongodb://admin:Mong0Pass!@cluster0.example.net/users", "Mong0Pass!"),
+            ("postgres://admin:p@ssw0rdLong@db.prod.com/x", "p@ssw0rdLong"),
+            ("rediss://:My@RedisPass9@cache.internal:6380/0", "My@RedisPass9"),
         ]
-        for uri in uris:
+        for uri, raw_password in uris:
             findings = scan_line(AddedLine(".env", 4, f'DATABASE_URL="{uri}"'))
             self.assertEqual(len(findings), 1, msg=f"Failed for {uri}")
             self.assertEqual(findings[0].rule_name, "database_connection_string")
             self.assertNotIn(uri, findings[0].masked_value)
+            self.assertNotIn(raw_password, findings[0].masked_value)
+            self.assertNotIn(raw_password[:3], findings[0].masked_value)
+            self.assertNotIn(raw_password[-3:], findings[0].masked_value)
+
+    def test_detects_assigned_secrets_across_code_env_json_and_yaml(self) -> None:
+        cases = [
+            ('password = "SuperSecret123!"', "SuperSecret123!"),
+            ('client_secret = "abcdefghijklmnopqrstuvwx"', "abcdefghijklmnopqrstuvwx"),
+            ("DB_PASSWD=MyUnquotedPass99!", "MyUnquotedPass99!"),
+            ('"api_key": "custom_api_key_value_99"', "custom_api_key_value_99"),
+            ("auth_token: yaml_unquoted_token_42", "yaml_unquoted_token_42"),
+        ]
+        for line_text, raw_secret in cases:
+            findings = scan_line(AddedLine("settings.py", 12, line_text))
+            self.assertEqual(len(findings), 1, msg=f"Failed for {line_text}")
+            self.assertEqual(findings[0].rule_name, "assigned_secret")
+            self.assertEqual(findings[0].masked_value, "*" * len(raw_secret))
+            self.assertNotIn(raw_secret, findings[0].masked_value)
+
+    def test_ignores_env_lookups_empty_values_type_hints_and_placeholders(self) -> None:
+        safe_lines = [
+            'password = ""',
+            "DB_PASSWORD=",
+            "password: None",
+            "def login(password: str) -> bool:",
+            'api_key = os.getenv("API_KEY")',
+            'secret = os.environ["CLIENT_SECRET"]',
+            "token = process.env.AUTH_TOKEN",
+            "API_KEY=${MY_API_KEY}",
+            'TOKEN="$RUNTIME_TOKEN"',
+            'password = "changeme"',
+            'api_key = "your_api_key_here"',
+            'client_secret = "<your-secret>"',
+            "max_tokens = 1024",
+            "token = request.token",
+        ]
+        for idx, line_text in enumerate(safe_lines, start=1):
+            findings = scan_line(AddedLine("app.py", idx, line_text))
+            self.assertEqual(findings, [], msg=f"False positive on: {line_text}")
+
+    def test_detects_random_tokens_with_leading_or_embedded_slash_but_skips_paths(self) -> None:
+        slash_leading = "/K8mP2xQ9vL4nR7wZ3cT6yB1f"
+        aws_secret_with_slashes = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+        f1 = scan_line(AddedLine("cfg.py", 1, f'VALUE = "{slash_leading}"'))
+        self.assertEqual(len(f1), 1)
+        self.assertEqual(f1[0].rule_name, "high_entropy_token")
+
+        f2 = scan_line(AddedLine("cfg.py", 2, f'VALUE = "{aws_secret_with_slashes}"'))
+        self.assertEqual(len(f2), 1)
+        self.assertEqual(f2[0].rule_name, "high_entropy_token")
+
+        for path_sample in (
+            'import Comp from "src/components/UserProfile2Card"',
+            'bin_path = "/usr/local/bin/python3"',
+            'ui = "./components/AuthProviderV2.tsx"',
+            "fmt = argparse.RawDescriptionHelpFormatter",
+        ):
+            self.assertEqual(scan_line(AddedLine("app.py", 3, path_sample)), [], msg=path_sample)
 
     def test_detects_high_entropy_tokens_without_double_reporting_regex_matches(self) -> None:
         random_mixed = "K8mP2xQ9vL4nR7wZ3cT6yB1f"
@@ -171,6 +244,42 @@ class Stage2CliIntegrationTests(unittest.TestCase):
             self.assertIn("sk_live_...9x2a", output)
             self.assertNotIn(fake_stripe, output)
             self.assertNotIn(fake_stripe, err_output)
+
+    def test_cli_text_and_json_never_leak_db_password_with_at_sign(self) -> None:
+        import json
+        raw_pw = "p@ssw0rdLong"
+        uri = f"postgres://admin:{raw_pw}@db.prod.com/x"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir)
+            self._run_git(repo, "init")
+            self._run_git(repo, "config", "user.name", "Test User")
+            self._run_git(repo, "config", "user.email", "test@example.com")
+
+            env_file = repo / ".env"
+            env_file.write_text(f'DATABASE_URL="{uri}"\n', encoding="utf-8")
+            self._run_git(repo, "add", ".env")
+
+            text_out = io.StringIO()
+            text_err = io.StringIO()
+            with redirect_stdout(text_out), redirect_stderr(text_err):
+                text_code = cli_main(["--staged", "--repo", str(repo)])
+            self.assertEqual(text_code, 1)
+            for fragment in (raw_pw, "p@ss", "w0rd", "Long"):
+                self.assertNotIn(fragment, text_out.getvalue())
+                self.assertNotIn(fragment, text_err.getvalue())
+
+            json_out = io.StringIO()
+            with redirect_stdout(json_out):
+                json_code = cli_main(["--staged", "--json", "--repo", str(repo)])
+            self.assertEqual(json_code, 1)
+            raw_json = json_out.getvalue()
+            for fragment in (raw_pw, "p@ss", "w0rd", "Long"):
+                self.assertNotIn(fragment, raw_json)
+            payload = json.loads(raw_json)
+            self.assertEqual(
+                payload["findings"][0]["masked_value"],
+                "postgres://admin:****@db.prod.com/x",
+            )
 
 
 if __name__ == "__main__":
