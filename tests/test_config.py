@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -68,6 +69,7 @@ class ConfigLoaderTests(unittest.TestCase):
             self.assertEqual(cfg.allowlist_terms, ("corp_DUMMY123456789012",))
             self.assertEqual(len(cfg.allowlist_patterns), 1)
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), "TOML config needs Python 3.11+")
     def test_loads_valid_toml_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             repo = Path(tmpdir)
