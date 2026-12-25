@@ -1,55 +1,29 @@
-# leakguard (v2)
+# leakguard
 
-`leakguard` is a fast, zero-dependency, offline Python CLI that scans Git diffs and local files for **secrets, PII, and prompt-leak indicators**—and masks every finding before printing so raw credentials never leak into terminal or CI logs.
+`leakguard` is a fast, zero-dependency, offline Python CLI that scans your Git diffs and local files for **secrets, PII, and prompt-leak indicators** before they are committed—and masks every finding so raw credentials never appear in terminal or CI logs.
 
-## What Version 2 Does
+## Features (v1 + v2)
 
-- **Multiple scan targets**:
-  - `--staged` *(default)*: newly added lines staged for commit (`git diff --staged`)
-  - `--unstaged`: uncommitted changes in your working tree (`git diff`)
-  - `--range <rev_range>`: newly added lines across commits (e.g. `HEAD~1..HEAD`)
-  - `--path <file_or_dir>`: direct scan of text files/folders (works with or without Git)
-- **Built-in detectors**:
-  - **Secrets**: private key headers (`RSA`/`OPENSSH`/`PGP`), AWS/GitHub/Stripe/AI/Slack/Google/Bearer tokens, database URIs with passwords, and high-entropy tokens (20+ chars with character variety or 32+ char hex keys).
-  - **PII**: email addresses (ignoring `example.com`/test domains and DB URIs) and formatted phone numbers.
-  - **Prompt leaks**: system prompt headers, override directives, and confidential internal markers.
-- **Custom project config** (`.leakguard.json` or `.leakguard.toml`): add project-specific regex rules (`name`, `pattern`, `severity`, `category`) and `allowlist` terms/patterns without editing core code.
-- **Noise controls**: `.leakguardignore` path/glob rules, inline `leakguard:ignore` line markers, and automatic skipping of binary files and common lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `Cargo.lock`, `composer.lock`).
-- **Pre-commit integration**: `install-hook` and `uninstall-hook` commands for safe, reversible local `git commit` checks.
-- **Output & CI support**: readable terminal output (`[SEVERITY] [category] [rule] file:line`), `--json` structured output, and standard exit codes (`0` clean, `1` findings remain or error).
+### Core Scanner (v1)
+- **Staged Git diff scanning (`--staged`, default)**: inspects only newly added (`+`) lines from `git diff --staged`, tracking exact file paths and line numbers while skipping binary files and lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `Cargo.lock`, `composer.lock`).
+- **Secret & credential detection**: catches private key headers (`RSA`/`OPENSSH`/`PGP`), AWS/GitHub/Stripe/AI/Slack/Google/Bearer tokens, database URIs with passwords (including passwords containing `@` and `rediss://`), hardcoded assignments (`password`, `passwd`, `secret`, `token`, `api_key`), and high-entropy random tokens.
+- **PII & prompt-leak detection**: flags email addresses (skipping `example.com`/test domains and DB URIs), formatted phone numbers, system prompt headers, override directives, and confidential internal markers.
+- **Masked output & CI-ready exits**: prints masked snippets (`sk_live_...9x2a`, `a***h@example.com`, `****`) in readable terminal format or `--json`, exiting with `0` when clean and `1` when issues remain.
+- **Ignore controls**: skip paths/globs with `.leakguardignore` or skip individual lines with `leakguard:ignore`.
 
-## Project Structure
+### Workflow Expansion (v2)
+- **Extra scan modes**: scan working-tree edits (`--unstaged`), commit ranges (`--range HEAD~1..HEAD`), or any file/folder directly without Git (`--path <file_or_dir>`).
+- **Project configuration**: add custom regex rules (`name`, `pattern`, `severity`, `category`) and project `allowlist` terms/patterns via `.leakguard.json` (Python 3.10+) or `.leakguard.toml` (Python 3.11+).
+- **Local Git pre-commit hook**: install or remove a reversible `.git/hooks/pre-commit` hook using `leakguard install-hook` and `leakguard uninstall-hook`.
+- **Benchmarks & CI**: includes `scripts/benchmark.py` and GitHub Actions testing across Python 3.10–3.13.
 
-```text
-leakguard/
-├── leakguard/
-│   ├── __init__.py
-│   ├── __main__.py
-│   ├── cli.py              # CLI entrypoint, mode routing, and output formatting
-│   ├── config.py           # `.leakguard.json` / `.leakguard.toml` loader & custom rules
-│   ├── diff_reader.py      # Staged, unstaged, range, and direct path input readers
-│   ├── hooks.py            # Reversible `.git/hooks/pre-commit` installer/uninstaller
-│   ├── ignore.py           # `.leakguardignore` and `leakguard:ignore` filtering
-│   ├── masker.py           # Masks secrets, DB passwords, emails, phones, and prompts
-│   ├── pii_and_prompts.py  # Email, phone number, and prompt-leak rules
-│   └── secrets.py          # High-signal secret patterns + entropy/variety check
-├── scripts/
-│   └── benchmark.py        # Repeatable scan-speed benchmark & false-positive review
-├── tests/
-│   ├── test_benchmark.py
-│   ├── test_config.py
-│   ├── test_diff_reader.py
-│   ├── test_hooks.py
-│   ├── test_ignore_and_cli.py
-│   ├── test_pii_and_prompts.py
-│   ├── test_scan_modes.py
-│   └── test_secrets.py
-└── pyproject.toml
-```
+## How to Use on Your Local Machine
 
-## Installation
+Requirements: **Python 3.10+** and **Git** (zero external Python packages needed).
 
-Clone the repository and install locally (requires Python 3.10+ and Git, zero third-party dependencies):
+### 1. Install `leakguard` once on your machine
+
+Clone the repository and install it with `pip` (inside a virtual environment, via `pipx`, or globally):
 
 ```bash
 git clone https://github.com/satvikmegh21-source/leakguard.git
@@ -57,28 +31,63 @@ cd leakguard
 pip install .
 ```
 
-*(For development, you can also use `pip install -e .` or run directly via `python3 -m leakguard`.)*
+*(Tip: If you plan to edit `leakguard` itself, use `pip install -e .` instead. If you prefer not to install it with `pip`, you can run it directly from your cloned folder with `PYTHONPATH=/path/to/leakguard python3 -m leakguard`.)*
 
-## How to Run
+### 2. Scan any of your local repositories
+
+Move into **any** Git repository on your machine, stage your changes, and run `leakguard`:
 
 ```bash
-# Default: scan staged changes
-python3 -m leakguard
-python3 -m leakguard --staged
-
-# Scan unstaged working-tree changes
-python3 -m leakguard --unstaged
-
-# Scan a commit range (great for CI or PR review)
-python3 -m leakguard --range HEAD~1..HEAD
-
-# Scan a specific file or directory directly
-python3 -m leakguard --path src/
-
-# Machine-readable JSON output or target a specific repo/config
-python3 -m leakguard --staged --json
-python3 -m leakguard --repo /path/to/repo --config /path/to/.leakguard.json
+cd /path/to/your-project
+git add .
+leakguard
 ```
+
+Or target another repository from anywhere using `--repo`:
+
+```bash
+leakguard --repo /path/to/your-project
+```
+
+### 3. Use other local scan modes
+
+```bash
+# Scan staged changes (default)
+leakguard --staged
+
+# Scan unstaged changes in your working tree before running `git add`
+leakguard --unstaged
+
+# Scan a commit range (useful before pushing or in CI)
+leakguard --range HEAD~1..HEAD
+
+# Scan a plain file or directory (works even outside a Git repo)
+leakguard --path ./src
+
+# Print JSON output for scripts/CI or point to a specific config file
+leakguard --staged --json
+leakguard --repo /path/to/your-project --config /path/to/.leakguard.json
+```
+
+### 4. Auto-scan on every `git commit` (Pre-Commit Hook)
+
+Inside any local Git repository you want to protect automatically:
+
+```bash
+cd /path/to/your-project
+leakguard install-hook
+```
+
+- **Test it**: Stage a test key (for example `sk_live_...`) and run `git commit -m "test"`. `leakguard` blocks the commit (exit code `1`) and leaves no temporary files behind.
+- **Temporary bypass**: For an urgent commit after confirming a false positive:
+  ```bash
+  git commit --no-verify -m "your message"
+  ```
+- **Remove the hook**:
+  ```bash
+  leakguard uninstall-hook
+  ```
+  *(Or delete `.git/hooks/pre-commit` manually.)*
 
 ### Exit Codes
 
@@ -109,7 +118,7 @@ Place an optional `.leakguard.json` (Python 3.10+) or `.leakguard.toml` (Python 
 
 ## Ignoring Files & Reducing False Positives
 
-Normal code and docs can occasionally look like leaks—for example, 64-character SHA-256 asset hashes triggering `high_entropy_token`, maintainer emails in `package.json`, or prompt-injection examples in `README.md`. Practical ways to reduce noise:
+Normal code and docs can occasionally look like leaks—for example, 64-character SHA-256 asset hashes triggering `high_entropy_token`, maintainer emails in `package.json`, or prompt-injection examples in docs. Practical ways to reduce noise:
 
 1. **Inline ignore (`leakguard:ignore`)**: Skip a single intentional line:
    ```python
@@ -123,26 +132,37 @@ Normal code and docs can occasionally look like leaks—for example, 64-characte
    ```
 3. **Config `allowlist`**: Add safe internal domains (`@staging.internal`) or known dummy/hash patterns to `.leakguard.json` / `.leakguard.toml`.
 
-## Local Git Pre-Commit Hook
+## Project Structure
 
-Install a local hook that runs `leakguard --staged` automatically on `git commit`:
-
-```bash
-python3 -m leakguard install-hook
+```text
+leakguard/
+├── .github/workflows/tests.yml  # CI matrix across Python 3.10–3.13
+├── leakguard/
+│   ├── __init__.py
+│   ├── __main__.py
+│   ├── cli.py                   # CLI entrypoint, mode routing, and output formatting
+│   ├── config.py                # `.leakguard.json` / `.leakguard.toml` loader & custom rules
+│   ├── diff_reader.py           # Staged, unstaged, range, and direct path input readers
+│   ├── hooks.py                 # Reversible `.git/hooks/pre-commit` installer/uninstaller
+│   ├── ignore.py                # `.leakguardignore` and `leakguard:ignore` filtering
+│   ├── masker.py                # Masks secrets, DB passwords, emails, phones, and prompts
+│   ├── pii_and_prompts.py       # Email, phone number, and prompt-leak rules
+│   └── secrets.py               # Secret patterns, assignments, and entropy/variety check
+├── scripts/
+│   └── benchmark.py             # Repeatable scan-speed benchmark & false-positive review
+├── tests/
+│   ├── test_benchmark.py
+│   ├── test_config.py
+│   ├── test_diff_reader.py
+│   ├── test_hooks.py
+│   ├── test_ignore_and_cli.py
+│   ├── test_pii_and_prompts.py
+│   ├── test_scan_modes.py
+│   └── test_secrets.py
+└── pyproject.toml
 ```
 
-- **Test it**: Stage a fake key (`sk_live_...`) and run `git commit -m "test"`. Git aborts the commit with exit code `1` and leaves no temporary files behind.
-- **Temporary bypass**: For urgent commits after verifying a false positive, use:
-  ```bash
-  git commit --no-verify -m "your message"
-  ```
-- **Uninstall completely**:
-  ```bash
-  python3 -m leakguard uninstall-hook
-  ```
-  *(Or delete `.git/hooks/pre-commit` manually.)*
-
-## Benchmarks & Known Trade-Offs
+## Benchmarks & Known Limitations
 
 Run the repeatable benchmark and false-positive audit:
 
@@ -150,9 +170,7 @@ Run the repeatable benchmark and false-positive audit:
 python3 scripts/benchmark.py
 ```
 
-On sample generated diffs (Python 3.14), scanning scales linearly: ~`6.6 ms` for 100 lines, ~`56 ms` for 1,000 lines, and ~`598 ms` for 10,000 lines.
-
-### Honest Limitations
+On sample generated diffs (Python 3.14), scanning scales linearly: ~`16 ms` for 100 lines, ~`157 ms` for 1,000 lines, and ~`1.6 s` for 10,000 lines.
 
 - **Line-by-line regex + entropy**: Fast and works across every text format without language parsers, but has no AST/semantic context—multi-line secrets can be missed, and documentation or asset hashes can occasionally trigger false positives.
 - **Diff modes inspect added lines only**: `--staged`, `--unstaged`, and `--range` do not scan deleted lines or older commits outside the target range (use `--range` or `--path` for broader audits).
